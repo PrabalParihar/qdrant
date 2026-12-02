@@ -133,8 +133,13 @@ impl FromStr for DateTimePayloadType {
             // Attempt to parse the input string in the specified formats:
             // - YYYY-MM-DD'T'HH:MM:SS-HHMM (timezone without colon)
             // - YYYY-MM-DD HH:MM:SS-HHMM (timezone without colon)
+            // - YYYY-MM-DD'T'HH:MMZ, YYYY-MM-DD'T'HH:MM+HH:MM (timezone, without seconds)
+            // - YYYY-MM-DD HH:MMZ, YYYY-MM-DD HH:MM+HH:MM (timezone, without seconds)
+            // See: <https://github.com/qdrant/qdrant/issues/11859>
             .or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%#z"))
             .or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f%#z"))
+            .or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M%#z"))
+            .or_else(|_| chrono::DateTime::parse_from_str(s, "%Y-%m-%d %H:%M%#z"))
             .map(|dt| chrono::DateTime::<chrono::Utc>::from(dt).into())
         {
             return Ok(datetime);
@@ -5485,6 +5490,29 @@ mod tests {
         let serialized = serde_json::to_string(&datetime).unwrap();
         let deserialized: DateTimePayloadType = serde_json::from_str(&serialized).unwrap();
         assert_eq!(datetime, deserialized);
+    }
+
+    /// Minute-precision values with `Z` or an offset must parse like the same value with `:00`
+    /// seconds. See: <https://github.com/qdrant/qdrant/issues/11859>
+    #[rstest]
+    #[case::t_sep_z("2015-02-01T06:00Z", "2015-02-01T06:00:00Z")]
+    #[case::t_sep_offset("2015-02-01T06:00+02:00", "2015-02-01T06:00:00+02:00")]
+    #[case::t_sep_offset_no_colon("2015-02-01T06:00-0930", "2015-02-01T06:00:00-09:30")]
+    #[case::t_sep_offset_hours_only("2015-02-01T06:00+02", "2015-02-01T06:00:00+02:00")]
+    #[case::space_sep_z("2015-02-01 06:00Z", "2015-02-01T06:00:00Z")]
+    #[case::space_sep_offset("2015-02-01 06:00+02:00", "2015-02-01T06:00:00+02:00")]
+    fn test_datetime_without_seconds_with_timezone(#[case] input: &str, #[case] expected: &str) {
+        let datetime = DateTimePayloadType::from_str(input).unwrap();
+        let expected = DateTimePayloadType::from_str(expected).unwrap();
+        assert_eq!(datetime, expected);
+    }
+
+    #[rstest]
+    #[case::hours_only_z("2015-02-01T06Z")]
+    #[case::empty_seconds_z("2015-02-01T06:00:Z")]
+    #[case::bad_offset("2015-02-01T06:00+")]
+    fn test_datetime_without_seconds_rejects_malformed(#[case] input: &str) {
+        assert!(DateTimePayloadType::from_str(input).is_err());
     }
 
     #[test]
